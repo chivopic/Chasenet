@@ -30,6 +30,7 @@ export function createInitialProgress(): UserProgressData {
     version: 1,
     dailyGoal: 15,
     preferredSubject: 'all',
+    soundEnabled: true,
     streakDays: 0,
     cards: {},
     dailyStats: {},
@@ -49,6 +50,7 @@ export function loadProgress(): UserProgressData {
         parsed.preferredSubject === 'network' || parsed.preferredSubject === 'os'
           ? parsed.preferredSubject
           : 'all',
+      soundEnabled: typeof parsed.soundEnabled === 'boolean' ? parsed.soundEnabled : true,
       examDate: typeof parsed.examDate === 'string' ? parsed.examDate : undefined,
       streakDays: typeof parsed.streakDays === 'number' ? parsed.streakDays : 0,
       lastStudyDate: typeof parsed.lastStudyDate === 'string' ? parsed.lastStudyDate : undefined,
@@ -61,11 +63,41 @@ export function loadProgress(): UserProgressData {
   }
 }
 
-export function saveProgress(data: UserProgressData): void {
+// Non-blocking off-frame persistence: keeps tap-to-paint latency < 1ms
+let pendingSaveData: UserProgressData | null = null;
+let idleHandle: number | null = null;
+
+function flushSaveNow(): void {
+  if (!pendingSaveData) return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(pendingSaveData));
   } catch {
-    // Ignore storage quota errors in private mode
+    // Ignore storage quota errors
+  }
+  pendingSaveData = null;
+  idleHandle = null;
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushSaveNow);
+}
+
+export function saveProgress(data: UserProgressData): void {
+  pendingSaveData = data;
+  if (typeof window === 'undefined') {
+    flushSaveNow();
+    return;
+  }
+  if (idleHandle !== null) return;
+  const ric = (
+    window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    }
+  ).requestIdleCallback;
+  if (ric) {
+    idleHandle = ric(flushSaveNow, { timeout: 600 });
+  } else {
+    idleHandle = window.setTimeout(flushSaveNow, 32);
   }
 }
 
@@ -73,7 +105,10 @@ export function getCardState(data: UserProgressData, cardId: string): CardProgre
   return data.cards[cardId] ?? DEFAULT_CARD_PROGRESS;
 }
 
-function touchDailyStreak(data: UserProgressData, now = new Date()): {
+function touchDailyStreak(
+  data: UserProgressData,
+  now = new Date()
+): {
   streakDays: number;
   lastStudyDate: string;
 } {
@@ -86,12 +121,11 @@ function touchDailyStreak(data: UserProgressData, now = new Date()): {
   return { streakDays: nextStreak, lastStudyDate: today };
 }
 
-// Spaced repetition intervals by proficiency (0 -> 1 -> 2 -> 3)
 const REVIEW_INTERVALS_MS: Record<0 | 1 | 2 | 3, number> = {
-  0: 5 * 60 * 1000, // 5 min
-  1: 6 * 60 * 60 * 1000, // 6 hours
-  2: 24 * 60 * 60 * 1000, // 1 day
-  3: 4 * 24 * 60 * 60 * 1000, // 4 days
+  0: 5 * 60 * 1000,
+  1: 6 * 60 * 60 * 1000,
+  2: 24 * 60 * 60 * 1000,
+  3: 4 * 24 * 60 * 60 * 1000,
 };
 
 export function applyAnswerResult(
@@ -113,7 +147,6 @@ export function applyAnswerResult(
     if (prev.status !== 'chopped') {
       nextStatus = nextProf >= 3 ? 'mastered' : 'learning';
     }
-    // Conquering a mistake card to 3 stars automatically clears it from active mistakes
     if (nextProf >= 3 && prev.inMistakeBook) {
       nextMistake = false;
     }
@@ -274,11 +307,9 @@ export function buildSessionQueue(
     pool = allCards.filter((c) => c.subject === filter.subject);
   }
 
-  // Exclude chopped cards from active daily/chapter study unless ALL cards in pool are chopped
   const activePool = pool.filter((c) => getCardState(data, c.id).status !== 'chopped');
   const candidatePool = activePool.length > 0 ? activePool : pool;
 
-  // Score priority: 1) mistakes & due learning cards, 2) high-freq new cards, 3) due mastered, 4) general review
   const scored = candidatePool.map((card) => {
     const st = getCardState(data, card.id);
     const freqBonus = card.examFreq === '必考' ? 3 : card.examFreq === '高频' ? 2 : 1;
@@ -290,7 +321,6 @@ export function buildSessionQueue(
       const isDue = !st.nextReviewAt || st.nextReviewAt <= now;
       priority = (isDue ? 85 : 55) + (3 - st.proficiency) * 4 + freqBonus;
     } else if (st.status === 'new') {
-      // Interleave subjects nicely in 'all' mode with tiny jitter
       priority = 70 + freqBonus * 2 + Math.random() * 4;
     } else if (st.status === 'mastered') {
       const isDue = st.nextReviewAt && st.nextReviewAt <= now;

@@ -5,14 +5,15 @@ import tailwindcss from '@tailwindcss/vite';
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
+    target: 'es2022',
+    cssMinify: true,
     rollupOptions: {
       output: {
         manualChunks: {
-          vendor: ['react', 'react-dom', 'lucide-react'],
+          react: ['react', 'react-dom'],
           'course-data': ['./src/data/index.ts'],
         },
       },
     },
   },
 });
-

@@ -39,8 +39,13 @@ for (const card of ALL_CARDS) {
     throw new Error(`Card ${card.id} has invalid correctIndex: ${card.correctIndex}`);
   }
 
-  if (!card.intuition.trim() || card.keyPoints.length === 0 || !card.examTrap.trim()) {
-    throw new Error(`Card ${card.id} is missing explanation fields`);
+  if (
+    !card.mnemonic.trim() ||
+    !card.intuition.trim() ||
+    card.keyPoints.length === 0 ||
+    !card.examTrap.trim()
+  ) {
+    throw new Error(`Card ${card.id} is missing mnemonic or explanation fields`);
   }
 
   if (card.subject === 'network') cnCount++;

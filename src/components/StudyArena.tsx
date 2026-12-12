@@ -1,25 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  AlertTriangle,
-  ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  CheckCircle2,
-  Flame,
-  HelpCircle,
-  Lightbulb,
-  RefreshCw,
-  RotateCcw,
-  Sparkles,
-  Star,
-  Swords,
-  Trophy,
-  XCircle,
-} from 'lucide-react';
 import { getChapterById, SUBJECT_META } from '../data';
 import { getCardState, type SessionFilter } from '../store/progress';
 import type { CardProgress, StudyCard, SubjectId, UserProgressData } from '../types';
+import { playFeedbackSound } from '../utils/feedback';
 import { ConceptDiagram } from './ConceptDiagram';
+import { RichText } from './RichText';
+import {
+  IconArrowLeft,
+  IconArrowRight,
+  IconBolt,
+  IconCheck,
+  IconSlash,
+  IconStar,
+  IconUndo,
+  IconX,
+} from './Icons';
 
 interface StudyArenaProps {
   allCards: StudyCard[];
@@ -43,7 +38,7 @@ interface ShuffledOption {
   originalIndex: number;
 }
 
-function shuffleCardOptions(card: StudyCard): ShuffledOption[] {
+function shuffleOptions(card: StudyCard): ShuffledOption[] {
   const arr: ShuffledOption[] = card.options.map((text, idx) => ({
     text,
     originalIndex: idx,
@@ -55,7 +50,7 @@ function shuffleCardOptions(card: StudyCard): ShuffledOption[] {
   return arr;
 }
 
-const OPTION_LABELS = ['A', 'B', 'C', 'D'] as const;
+const LABELS = ['A', 'B', 'C', 'D'] as const;
 
 export function StudyArena({
   allCards,
@@ -79,22 +74,23 @@ export function StudyArena({
   const [selectedShuffledIdx, setSelectedShuffledIdx] = useState<number | null>(null);
   const [gaveUp, setGaveUp] = useState(false);
   const [chopAnim, setChopAnim] = useState(false);
+  const [showMorePoints, setShowMorePoints] = useState(false);
 
-  // Round stats
   const [roundCorrectFirstTry, setRoundCorrectFirstTry] = useState(0);
   const [roundChopped, setRoundChopped] = useState(0);
   const [seenCardIds, setSeenCardIds] = useState<Set<string>>(new Set());
 
-  // Undo chop toast
   const [undoToast, setUndoToast] = useState<{
     card: StudyCard;
     prevProgress: CardProgress;
   } | null>(null);
   const undoTimerRef = useRef<number | null>(null);
 
-  const revealRef = useRef<HTMLDivElement | null>(null);
+  // Touch swipe-left gesture for effortless one-handed "Next"
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
-  // Rebuild queue ONLY when sessionFilter or sessionVersion explicitly changes
+  const soundOn = progress.soundEnabled !== false;
+
   useEffect(() => {
     const nextQueue = buildQueue(sessionFilter);
     setQueue(nextQueue);
@@ -102,6 +98,7 @@ export function StudyArena({
     setCurrentIndex(0);
     setSelectedShuffledIdx(null);
     setGaveUp(false);
+    setShowMorePoints(false);
     setRoundCorrectFirstTry(0);
     setRoundChopped(0);
     setSeenCardIds(new Set());
@@ -113,8 +110,7 @@ export function StudyArena({
 
   const shuffledOptions = useMemo(() => {
     if (!currentCard) return [];
-    return shuffleCardOptions(currentCard);
-    // Re-shuffle whenever currentIndex or currentCard.id changes (so re-queued wrong cards get fresh option positions!)
+    return shuffleOptions(currentCard);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentCard?.id, currentIndex]);
 
@@ -132,75 +128,63 @@ export function StudyArena({
       if (!chosen) return;
       const correct = chosen.originalIndex === currentCard.correctIndex;
 
+      playFeedbackSound(correct ? 'correct' : 'wrong', soundOn);
       setSelectedShuffledIdx(shuffledIdx);
       onAnswer(currentCard.id, correct);
 
-      const firstTimeInRound = !seenCardIds.has(currentCard.id);
-      if (firstTimeInRound) {
+      if (!seenCardIds.has(currentCard.id)) {
         setSeenCardIds((prev) => new Set(prev).add(currentCard.id));
-        if (correct) {
-          setRoundCorrectFirstTry((c) => c + 1);
-        }
+        if (correct) setRoundCorrectFirstTry((c) => c + 1);
       }
 
-      // Baicizhan signature mechanic: if wrong, push card to the end of current round until answered right!
       if (!correct) {
         setQueue((prev) => [...prev, currentCard]);
       }
-
-      // Smoothly scroll reveal card into view on smaller mobile screens if needed
-      window.setTimeout(() => {
-        revealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }, 90);
     },
-    [currentCard, isRevealed, onAnswer, seenCardIds, shuffledOptions]
+    [currentCard, isRevealed, onAnswer, seenCardIds, shuffledOptions, soundOn]
   );
 
   const handleGiveUpReveal = useCallback(() => {
     if (!currentCard || isRevealed) return;
+    playFeedbackSound('wrong', soundOn);
     setGaveUp(true);
     onAnswer(currentCard.id, false);
     if (!seenCardIds.has(currentCard.id)) {
       setSeenCardIds((prev) => new Set(prev).add(currentCard.id));
     }
     setQueue((prev) => [...prev, currentCard]);
-    window.setTimeout(() => {
-      revealRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }, 90);
-  }, [currentCard, isRevealed, onAnswer, seenCardIds]);
+  }, [currentCard, isRevealed, onAnswer, seenCardIds, soundOn]);
 
   const handleNextCard = useCallback(() => {
     if (!currentCard || !isRevealed) return;
     setSelectedShuffledIdx(null);
     setGaveUp(false);
+    setShowMorePoints(false);
     setCurrentIndex((i) => i + 1);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [currentCard, isRevealed]);
 
   const handleChopCurrent = useCallback(() => {
     if (!currentCard || chopAnim) return;
+    playFeedbackSound('chop', soundOn);
     const prevState = onChop(currentCard.id);
     setRoundChopped((c) => c + 1);
     setChopAnim(true);
 
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current);
     setUndoToast({ card: currentCard, prevProgress: prevState });
-    undoTimerRef.current = window.setTimeout(() => {
-      setUndoToast(null);
-    }, 4500);
+    undoTimerRef.current = window.setTimeout(() => setUndoToast(null), 4000);
 
     window.setTimeout(() => {
       setChopAnim(false);
       setSelectedShuffledIdx(null);
       setGaveUp(false);
-      // Also remove any future re-queued duplicate of this chopped card in the current round
-      setQueue((prev) =>
-        prev.filter((c, idx) => idx <= currentIndex || c.id !== currentCard.id)
-      );
+      setShowMorePoints(false);
+      setQueue((prev) => prev.filter((c, idx) => idx <= currentIndex || c.id !== currentCard.id));
       setCurrentIndex((i) => i + 1);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }, 340);
-  }, [chopAnim, currentCard, currentIndex, onChop]);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }, 260);
+  }, [chopAnim, currentCard, currentIndex, onChop, soundOn]);
 
   const handleUndoChop = () => {
     if (!undoToast) return;
@@ -209,7 +193,7 @@ export function StudyArena({
     setUndoToast(null);
   };
 
-  // Desktop keyboard shortcuts: 1-4 select option, Space/Enter next card, X chop, S star
+  // Keyboard shortcuts on desktop
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
@@ -221,28 +205,23 @@ export function StudyArena({
         else if (e.key === '2' || e.key === 'b' || e.key === 'B') handleSelectOption(1);
         else if (e.key === '3' || e.key === 'c' || e.key === 'C') handleSelectOption(2);
         else if (e.key === '4' || e.key === 'd' || e.key === 'D') handleSelectOption(3);
-        else if (e.key === 'h' || e.key === 'H') handleGiveUpReveal();
       } else if (e.key === ' ' || e.key === 'Enter' || e.key === 'ArrowRight') {
         e.preventDefault();
         handleNextCard();
       }
 
-      if (e.key === 'x' || e.key === 'X' || e.key === 'Backspace') {
-        if (!e.metaKey && !e.ctrlKey) {
-          e.preventDefault();
-          handleChopCurrent();
-        }
+      if (e.key === 'x' || e.key === 'X') {
+        e.preventDefault();
+        handleChopCurrent();
       } else if (e.key === 's' || e.key === 'S') {
         onToggleStar(currentCard.id);
       }
     };
-
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     currentCard,
     handleChopCurrent,
-    handleGiveUpReveal,
     handleNextCard,
     handleSelectOption,
     isRevealed,
@@ -250,115 +229,100 @@ export function StudyArena({
     onToggleStar,
   ]);
 
-  // Overall mastery summary for top bar
-  const masterySummary = useMemo(() => {
-    let masteredOrChopped = 0;
+  const mistakeTotal = useMemo(() => {
     let mistakes = 0;
     for (const c of allCards) {
-      const st = getCardState(progress, c.id);
-      if (st.status === 'chopped' || st.status === 'mastered') masteredOrChopped++;
-      if (st.inMistakeBook) mistakes++;
+      if (getCardState(progress, c.id).inMistakeBook) mistakes++;
     }
-    return { masteredOrChopped, total: allCards.length, mistakes };
+    return mistakes;
   }, [allCards, progress]);
 
-  // Empty special deck (e.g. 0 mistakes or 0 starred)
   if (queue.length === 0) {
     return (
-      <div className="mx-auto max-w-xl px-4 py-10 text-center">
-        <div className="rounded-3xl border border-slate-200 bg-white p-8 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-600 dark:bg-emerald-500/15 dark:text-emerald-400">
-            <Sparkles className="h-7 w-7" />
-          </div>
-          <h2 className="mt-4 text-lg font-bold text-slate-900 dark:text-white">
-            {sessionFilter.mode === 'mistakes'
-              ? '错题本目前空空如也！'
-              : '当前专项列表暂无待刷考点'}
-          </h2>
+      <div className="mx-auto max-w-md px-5 py-16 text-center">
+        <div className="rounded-3xl bg-white p-8 shadow-2xs ring-1 ring-slate-200/70 dark:bg-[#111726] dark:ring-white/[0.07]">
+          <p className="text-base font-bold text-slate-900 dark:text-white">
+            {sessionFilter.mode === 'mistakes' ? '错题本已全部清空' : '当前列表没有待刷考点'}
+          </p>
           <p className="mt-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-            {sessionFilter.mode === 'mistakes'
-              ? '你在闯关中答错的题目会自动收入错题本，连续攻克满 3 星或手动斩掉即可清零。'
-              : '返回每日混合闯关或前往章节目录开启新的期末突击吧！'}
+            回到混合闯关或挑选一个重点章节继续冲刺吧。
           </p>
           <button
             type="button"
             onClick={onExitSpecialSession}
-            className="mt-6 inline-flex items-center gap-2 rounded-2xl bg-indigo-600 px-5 py-2.5 text-xs font-semibold text-white shadow-sm hover:bg-indigo-500"
+            className="mt-6 inline-flex items-center gap-1.5 rounded-2xl bg-indigo-600 px-5 py-2.5 text-xs font-bold text-white transition active:scale-95 hover:bg-indigo-500"
           >
-            <ArrowLeft className="h-4 w-4" />
-            <span>返回主闯关模式</span>
+            <IconArrowLeft className="h-4 w-4" />
+            <span>返回闯关</span>
           </button>
         </div>
       </div>
     );
   }
 
-  // Round completed celebration screen
   if (isRoundFinished) {
     const accuracy =
       initialTotal > 0 ? Math.round((roundCorrectFirstTry / initialTotal) * 100) : 100;
     return (
-      <div className="animate-card-enter mx-auto max-w-xl px-4 py-6">
-        <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-sky-500 text-white shadow-md">
-            <Trophy className="h-8 w-8" />
+      <div className="animate-enter mx-auto max-w-md px-4 py-10">
+        <div className="rounded-3xl bg-white p-7 text-center shadow-xs ring-1 ring-slate-200/70 dark:bg-[#111726] dark:ring-white/[0.07]">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
+            <IconCheck className="h-6 w-6" />
           </div>
-          <h2 className="mt-4 text-xl font-extrabold text-slate-900 dark:text-white">
-            本组期末考点闯关完成！
+          <h2 className="mt-4 text-xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            本组通关
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            所有答错重现题均已在本轮清剿过关 · 已连续备考 {Math.max(1, progress.streakDays)} 天
+            错题已全部在本轮清零 · 连续打卡 {Math.max(1, progress.streakDays)} 天
           </p>
 
-          <div className="mt-5 grid grid-cols-3 gap-2.5">
-            <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/70">
-              <div className="text-lg font-extrabold text-indigo-600 dark:text-indigo-400">
+          <div className="mt-6 grid grid-cols-3 gap-2.5">
+            <div className="rounded-2xl bg-slate-50 py-3 dark:bg-white/[0.04]">
+              <div className="text-lg font-extrabold text-slate-900 dark:text-white">
                 {initialTotal}
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">本组攻克考点</div>
+              <div className="text-[11px] text-slate-400">攻克考点</div>
             </div>
-            <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/70">
+            <div className="rounded-2xl bg-slate-50 py-3 dark:bg-white/[0.04]">
               <div className="text-lg font-extrabold text-emerald-600 dark:text-emerald-400">
                 {accuracy}%
               </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">首轮一次答对</div>
+              <div className="text-[11px] text-slate-400">首答正确</div>
             </div>
-            <div className="rounded-2xl bg-slate-50 p-3 dark:bg-slate-800/70">
-              <div className="text-lg font-extrabold text-rose-600 dark:text-rose-400">
-                {roundChopped}
-              </div>
-              <div className="text-[11px] text-slate-500 dark:text-slate-400">本组直接斩掉</div>
+            <div className="rounded-2xl bg-slate-50 py-3 dark:bg-white/[0.04]">
+              <div className="text-lg font-extrabold text-rose-500">{roundChopped}</div>
+              <div className="text-[11px] text-slate-400">直接斩掉</div>
             </div>
           </div>
 
-          <div className="mt-6 flex flex-col gap-2.5 sm:flex-row sm:justify-center">
+          <div className="mt-6 space-y-2.5">
             <button
               type="button"
               onClick={onStartNewRound}
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 py-3 text-sm font-bold text-white shadow-sm transition active:scale-[0.98] hover:bg-indigo-500"
+              className="flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-600 py-3.5 text-sm font-bold text-white shadow-xs transition active:scale-[0.98] hover:bg-indigo-500"
             >
-              <RefreshCw className="h-4 w-4" />
-              <span>再来一组（继续刷题）</span>
+              <span>再来一组</span>
+              <IconArrowRight className="h-4 w-4" />
             </button>
 
-            {masterySummary.mistakes > 0 && sessionFilter.mode !== 'mistakes' && (
+            <div className="flex gap-2">
+              {mistakeTotal > 0 && sessionFilter.mode !== 'mistakes' && (
+                <button
+                  type="button"
+                  onClick={onStartMistakesBlitz}
+                  className="flex-1 rounded-2xl bg-rose-500/10 py-3 text-xs font-bold text-rose-600 transition hover:bg-rose-500/15 dark:text-rose-300"
+                >
+                  清剿错题 ({mistakeTotal})
+                </button>
+              )}
               <button
                 type="button"
-                onClick={onStartMistakesBlitz}
-                className="inline-flex items-center justify-center gap-2 rounded-2xl bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700 ring-1 ring-rose-600/20 transition hover:bg-rose-100 dark:bg-rose-500/15 dark:text-rose-300"
+                onClick={onGoToChapters}
+                className="flex-1 rounded-2xl bg-slate-100 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-200 dark:bg-white/[0.06] dark:text-slate-200"
               >
-                <Flame className="h-4 w-4" />
-                <span>清剿错题本 ({masterySummary.mistakes})</span>
+                选章节突击
               </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onGoToChapters}
-              className="inline-flex items-center justify-center gap-2 rounded-2xl bg-slate-100 px-4 py-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <span>选章节突击</span>
-            </button>
+            </div>
           </div>
         </div>
       </div>
@@ -369,19 +333,36 @@ export function StudyArena({
   const subjMeta = SUBJECT_META[currentCard.subject];
   const chapterMeta = getChapterById(currentCard.chapterId);
   const progressPct = Math.min(100, Math.round(((currentIndex + 1) / queue.length) * 100));
-  const requeuedCount = Math.max(0, queue.length - initialTotal);
 
   return (
-    <div className="mx-auto max-w-2xl px-3.5 pt-2.5 pb-6 sm:px-5">
-      {/* Top Mode Switcher or Special Session Banner */}
-      {sessionFilter.mode === 'daily' ? (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-          <div className="inline-flex rounded-2xl bg-slate-200/75 p-1 dark:bg-slate-800/90">
+    <div
+      className={`mx-auto max-w-xl px-4 pt-3 ${isRevealed ? 'pb-36 md:pb-24' : 'pb-6'}`}
+      onTouchStart={(e) => {
+        const t = e.touches[0];
+        if (t) touchStartRef.current = { x: t.clientX, y: t.clientY };
+      }}
+      onTouchEnd={(e) => {
+        if (!isRevealed || !touchStartRef.current) return;
+        const t = e.changedTouches[0];
+        if (!t) return;
+        const dx = t.clientX - touchStartRef.current.x;
+        const dy = Math.abs(t.clientY - touchStartRef.current.y);
+        touchStartRef.current = null;
+        // Left swipe advances effortlessly to next card!
+        if (dx < -64 && dy < 48) {
+          handleNextCard();
+        }
+      }}
+    >
+      {/* Minimalist Top Control Row */}
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        {sessionFilter.mode === 'daily' ? (
+          <div className="inline-flex rounded-xl bg-slate-200/70 p-0.5 dark:bg-white/[0.06]">
             {(
               [
-                { id: 'all', label: '混合闯关' },
-                { id: 'network', label: '🌐 计网' },
-                { id: 'os', label: '⚙️ 操作系统' },
+                { id: 'all', label: '混合' },
+                { id: 'network', label: '计网' },
+                { id: 'os', label: 'OS' },
               ] as const
             ).map((tab) => {
               const active = (sessionFilter.subject ?? 'all') === tab.id;
@@ -390,10 +371,10 @@ export function StudyArena({
                   key={tab.id}
                   type="button"
                   onClick={() => onChangeDailySubject(tab.id)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-[10px] px-3 py-1 text-xs font-bold transition ${
                     active
-                      ? 'bg-white text-slate-900 shadow-2xs dark:bg-slate-950 dark:text-white'
-                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-200'
+                      ? 'bg-white text-slate-900 shadow-2xs dark:bg-white/15 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
                   }`}
                 >
                   {tab.label}
@@ -401,312 +382,260 @@ export function StudyArena({
               );
             })}
           </div>
-
-          <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-1 font-semibold text-amber-700 ring-1 ring-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300">
-              <Flame className="h-3.5 w-3.5 fill-amber-500 text-amber-500" />
-              <span>已掌握 {masterySummary.masteredOrChopped}/{masterySummary.total}</span>
-            </span>
-          </div>
-        </div>
-      ) : (
-        <div className="mb-3 flex items-center justify-between rounded-2xl border border-indigo-200/80 bg-indigo-50/80 px-3.5 py-2 dark:border-indigo-500/30 dark:bg-indigo-500/10">
-          <div className="flex items-center gap-2 text-xs font-bold text-indigo-900 dark:text-indigo-200">
-            <Sparkles className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-            <span className="truncate">{sessionFilter.title ?? '专项突击模式'}</span>
-          </div>
+        ) : (
           <button
             type="button"
             onClick={onExitSpecialSession}
-            className="shrink-0 rounded-xl bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 shadow-2xs hover:bg-slate-50 dark:bg-slate-800 dark:text-slate-200"
+            className="inline-flex items-center gap-1 rounded-xl bg-slate-200/70 px-3 py-1.5 text-xs font-bold text-slate-700 dark:bg-white/[0.08] dark:text-slate-200"
           >
-            退出专项
+            <IconArrowLeft className="h-3.5 w-3.5" />
+            <span className="max-w-[180px] truncate">{sessionFilter.title ?? '返回'}</span>
           </button>
-        </div>
-      )}
+        )}
 
-      {/* Progress Bar + Baicizhan Controls (Star & Chop!) */}
-      <div className="mb-3 flex items-center gap-3">
-        <div className="flex-1">
-          <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <span>
-              本组第 <strong className="text-slate-800 dark:text-slate-100">{currentIndex + 1}</strong> /{' '}
-              {queue.length} 题
-              {requeuedCount > 0 && (
-                <span className="ml-1.5 text-rose-500 dark:text-rose-400">
-                  (含错题重现 {requeuedCount})
-                </span>
-              )}
+        <div className="flex items-center gap-2">
+          {/* Progress counter + 3 subtle proficiency dots */}
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-400">
+            <span className="font-mono">
+              <strong className="text-slate-700 dark:text-slate-200">{currentIndex + 1}</strong>/
+              {queue.length}
             </span>
-            <span className="flex items-center gap-1" title="熟练度（满3格即掌握）">
-              <span className="text-[10px]">熟练度</span>
+            <span className="flex gap-1" title="熟练度">
               {[1, 2, 3].map((dot) => (
                 <span
                   key={dot}
-                  className={`h-2 w-2 rounded-full ${
+                  className={`h-1.5 w-1.5 rounded-full ${
                     cardState.proficiency >= dot
                       ? 'bg-emerald-500'
-                      : 'bg-slate-300 dark:bg-slate-700'
+                      : 'bg-slate-300 dark:bg-white/15'
                   }`}
                 />
               ))}
             </span>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-200/90 dark:bg-slate-800">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-indigo-600 to-sky-500 transition-all duration-300"
-              style={{ width: `${progressPct}%` }}
-            />
-          </div>
+
+          <button
+            type="button"
+            onClick={() => onToggleStar(currentCard.id)}
+            aria-label="收藏重点"
+            className={`flex h-8 w-8 items-center justify-center rounded-xl transition active:scale-90 ${
+              cardState.starred
+                ? 'bg-amber-400/15 text-amber-500'
+                : 'text-slate-400 hover:bg-slate-200/60 dark:hover:bg-white/[0.06]'
+            }`}
+          >
+            <IconStar className={`h-4 w-4 ${cardState.starred ? 'fill-amber-400' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleChopCurrent}
+            title="太熟了，直接斩掉 (快捷键 X)"
+            className="inline-flex h-8 items-center gap-1 rounded-xl bg-rose-500/10 px-2.5 text-xs font-bold text-rose-600 transition active:scale-95 hover:bg-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300"
+          >
+            <IconSlash className="h-3.5 w-3.5" />
+            <span>斩</span>
+          </button>
         </div>
-
-        <button
-          type="button"
-          onClick={() => onToggleStar(currentCard.id)}
-          title="收藏重点 (快捷键 S)"
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition active:scale-95 ${
-            cardState.starred
-              ? 'border-amber-300 bg-amber-50 text-amber-500 dark:border-amber-500/40 dark:bg-amber-500/15'
-              : 'border-slate-200 bg-white text-slate-400 hover:text-slate-600 dark:border-slate-800 dark:bg-slate-900'
-          }`}
-        >
-          <Star className={`h-4 w-4 ${cardState.starred ? 'fill-amber-500' : ''}`} />
-        </button>
-
-        <button
-          type="button"
-          onClick={handleChopCurrent}
-          title="彻底掌握，直接斩掉不再重复出现 (快捷键 X)"
-          className="inline-flex h-9 shrink-0 items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 text-xs font-extrabold text-rose-600 shadow-2xs transition active:scale-95 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
-        >
-          <Swords className="h-3.5 w-3.5" />
-          <span>斩</span>
-        </button>
       </div>
 
-      {/* Main Flash-Quiz Card */}
+      {/* Hairline Progress Bar */}
+      <div className="mb-3.5 h-1 overflow-hidden rounded-full bg-slate-200/80 dark:bg-white/[0.07]">
+        <div
+          className="h-full rounded-full bg-indigo-500 transition-all duration-300"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
+      {/* Clean Main Card */}
       <div
         key={`${currentCard.id}-${currentIndex}`}
-        className="animate-card-enter relative overflow-hidden rounded-3xl border border-slate-200/90 bg-white p-4 shadow-sm sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+        className="animate-enter relative overflow-hidden rounded-3xl bg-white p-4 shadow-2xs ring-1 ring-slate-200/75 sm:p-6 dark:bg-[#111726] dark:ring-white/[0.07]"
       >
-        {/* Chop Slash Overlay Animation */}
         {chopAnim && (
-          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-slate-950/35 backdrop-blur-[1px]">
-            <div className="animate-chop flex items-center gap-2 rounded-2xl border-2 border-amber-300 bg-rose-600 px-6 py-3 text-2xl font-black tracking-widest text-white shadow-2xl">
-              <Swords className="h-7 w-7 text-amber-300" />
-              <span>已 斩 ！</span>
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-white/60 backdrop-blur-[2px] dark:bg-black/50">
+            <div className="animate-chop rounded-2xl bg-rose-600 px-6 py-2.5 text-xl font-black tracking-widest text-white shadow-xl">
+              已 斩
             </div>
           </div>
         )}
 
-        {/* Card Metadata Badges */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span
-              className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ring-1 ring-inset ${subjMeta.badgeClass}`}
-            >
+        {/* Quiet Single-Line Metadata */}
+        <div className="flex items-center justify-between text-xs text-slate-400 dark:text-slate-500">
+          <div className="flex items-center gap-2">
+            <span className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${subjMeta.pillClass}`}>
               {subjMeta.shortName} · {chapterMeta?.shortTitle}
             </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
-                currentCard.examFreq === '必考'
-                  ? 'bg-rose-50 text-rose-700 ring-1 ring-rose-600/20 ring-inset dark:bg-rose-500/15 dark:text-rose-300'
-                  : 'bg-amber-50 text-amber-700 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-500/15 dark:text-amber-300'
-              }`}
-            >
-              期末{currentCard.examFreq} · {currentCard.category}
-            </span>
+            {currentCard.examFreq === '必考' && (
+              <span className="text-[11px] font-bold text-rose-500 dark:text-rose-400">
+                期末必考
+              </span>
+            )}
           </div>
-          <span className="text-[11px] text-slate-400 dark:text-slate-500">
-            {currentCard.textbookRef.replace(/《.*》/, ' ')}
-          </span>
+          <span className="text-[11px]">{currentCard.textbookRef}</span>
         </div>
 
-        {/* Concept Title */}
-        <div className="mt-2.5 mb-3">
-          <h1 className="text-lg leading-snug font-extrabold text-slate-900 sm:text-xl dark:text-white">
-            {currentCard.term}
-          </h1>
-          <p className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-            {currentCard.englishTag}
-          </p>
-        </div>
+        {/* Crisp Concept Title */}
+        <h1 className="mt-2.5 mb-3.5 text-[19px] leading-snug font-extrabold tracking-tight text-slate-900 sm:text-[21px] dark:text-white">
+          {currentCard.term}
+        </h1>
 
-        {/* Visual Blueprint (Masked in quiz mode, unlocked in reveal mode!) */}
+        {/* Visual Blueprint */}
         <ConceptDiagram visual={currentCard.visual} quizMasked={!isRevealed} />
 
-        {/* Exam Challenge Question */}
-        <div className="mt-4">
-          <p className="text-sm leading-relaxed font-bold text-slate-800 sm:text-[15px] dark:text-slate-100">
-            {currentCard.question}
-          </p>
-        </div>
+        {/* Question */}
+        <p className="mt-4 text-[15px] leading-relaxed font-bold text-slate-800 dark:text-slate-100">
+          {currentCard.question}
+        </p>
 
-        {/* 4 Tactile Thumb-Zone Option Buttons */}
-        <div className="mt-3.5 space-y-2">
-          {shuffledOptions.map((opt, idx) => {
-            const isTrueAnswer = opt.originalIndex === currentCard.correctIndex;
-            const isPicked = selectedShuffledIdx === idx;
-
-            let btnStyle =
-              'border-slate-200/90 bg-slate-50/70 text-slate-800 hover:border-indigo-300 hover:bg-indigo-50/40 active:scale-[0.99] dark:border-slate-800 dark:bg-slate-800/55 dark:text-slate-100 dark:hover:border-indigo-500/50';
-            let badgeStyle =
-              'bg-white text-slate-600 ring-1 ring-slate-200 dark:bg-slate-900 dark:text-slate-300 dark:ring-slate-700';
-
-            if (isRevealed) {
-              if (isTrueAnswer) {
-                btnStyle =
-                  'border-emerald-500 bg-emerald-50/90 text-emerald-950 ring-1 ring-emerald-500/40 dark:border-emerald-500/80 dark:bg-emerald-500/15 dark:text-emerald-100';
-                badgeStyle = 'bg-emerald-600 text-white';
-              } else if (isPicked && !isTrueAnswer) {
-                btnStyle =
-                  'border-rose-500 bg-rose-50/90 text-rose-950 ring-1 ring-rose-500/30 dark:border-rose-500/80 dark:bg-rose-500/15 dark:text-rose-100';
-                badgeStyle = 'bg-rose-600 text-white';
-              } else {
-                btnStyle =
-                  'border-slate-200/60 bg-slate-50/30 text-slate-400 opacity-65 dark:border-slate-800/60 dark:bg-slate-900/30 dark:text-slate-500';
-              }
-            }
-
-            return (
+        {/* Options: Full 4 choices in Quiz mode; Auto-compacted in Reveal mode so explanation rises right into view! */}
+        {!isRevealed ? (
+          <div className="mt-3.5 space-y-2">
+            {shuffledOptions.map((opt, idx) => (
               <button
                 key={opt.originalIndex}
                 type="button"
-                disabled={isRevealed}
                 onClick={() => handleSelectOption(idx)}
-                className={`flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left text-xs leading-relaxed font-medium transition sm:text-[13px] ${btnStyle}`}
+                className="group flex w-full items-center gap-3 rounded-2xl bg-slate-50/90 px-3.5 py-3 text-left text-[13.5px] leading-snug font-medium text-slate-800 ring-1 ring-slate-200/80 transition active:scale-[0.985] hover:bg-indigo-50/50 hover:ring-indigo-300 dark:bg-white/[0.04] dark:text-slate-100 dark:ring-white/[0.08] dark:hover:bg-indigo-500/10 dark:hover:ring-indigo-400/40"
               >
-                <span
-                  className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg text-xs font-extrabold transition ${badgeStyle}`}
-                >
-                  {OPTION_LABELS[idx]}
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-white text-xs font-bold text-slate-500 shadow-2xs ring-1 ring-slate-200/80 group-hover:text-indigo-600 dark:bg-white/10 dark:text-slate-300 dark:ring-white/10">
+                  {LABELS[idx]}
                 </span>
-                <span className="flex-1 pt-0.5">{opt.text}</span>
-                {isRevealed && isTrueAnswer && (
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                )}
-                {isRevealed && isPicked && !isTrueAnswer && (
-                  <XCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600 dark:text-rose-400" />
-                )}
+                <span className="flex-1">{opt.text}</span>
               </button>
-            );
-          })}
-        </div>
+            ))}
 
-        {/* Quiz Footer Helper ("看解析 / 不太熟") */}
-        {!isRevealed && (
-          <div className="mt-3.5 flex items-center justify-between pt-1">
-            <span className="hidden text-[11px] text-slate-400 sm:inline dark:text-slate-500">
-              快捷键：数字 1~4 选答案 · X 直接斩 · S 收藏
-            </span>
-            <button
-              type="button"
-              onClick={handleGiveUpReveal}
-              className="ml-auto inline-flex items-center gap-1 rounded-xl px-2.5 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <HelpCircle className="h-3.5 w-3.5" />
-              <span>没把握，看图解解析（本轮稍后重测）</span>
-            </button>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={handleGiveUpReveal}
+                className="rounded-xl px-2.5 py-1 text-xs font-medium text-slate-400 transition hover:text-slate-600 dark:hover:text-slate-300"
+              >
+                不确定，直接看秒懂解析
+              </button>
+            </div>
           </div>
-        )}
+        ) : (
+          /* ==================== COMPACT ANSWER + BRAIN-STICKY REVEAL ==================== */
+          <div className="animate-enter mt-3.5 space-y-3.5">
+            {/* Compact Chosen vs True Answer */}
+            <div className="space-y-1.5">
+              {shuffledOptions.map((opt, idx) => {
+                const isTrue = opt.originalIndex === currentCard.correctIndex;
+                const isPicked = selectedShuffledIdx === idx;
+                // Hide unchosen distractors to eliminate visual noise & scrolling!
+                if (!isTrue && !isPicked) return null;
 
-        {/* ==================== REVEAL DETAIL SECTION (百词斩揭晓详情页) ==================== */}
-        {isRevealed && (
-          <div ref={revealRef} className="mt-5 space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-            {/* Result Status Banner */}
-            <div
-              className={`flex items-center justify-between rounded-2xl px-3.5 py-2.5 text-xs font-bold ${
-                isCurrentAnswerCorrect
-                  ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300'
-                  : 'bg-rose-50 text-rose-800 dark:bg-rose-500/15 dark:text-rose-300'
-              }`}
-            >
-              <span>
-                {isCurrentAnswerCorrect
-                  ? '🎉 回答正确！上方完整图解已解锁，熟练度 +1'
-                  : gaveUp
-                    ? '💡 已展开完整图解，本题已自动排入本组队尾稍后重测'
-                    : '⚡ 答错了别慌！已自动收入错题本并排入本组队尾重测'}
-              </span>
+                return (
+                  <div
+                    key={opt.originalIndex}
+                    className={`flex items-center gap-2.5 rounded-2xl px-3.5 py-2.5 text-[13px] leading-snug font-semibold ${
+                      isTrue
+                        ? 'bg-emerald-500/12 text-emerald-900 ring-1 ring-emerald-500/30 dark:text-emerald-200'
+                        : 'bg-rose-500/12 text-rose-900 ring-1 ring-rose-500/30 dark:text-rose-200'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-white ${
+                        isTrue ? 'bg-emerald-500' : 'bg-rose-500'
+                      }`}
+                    >
+                      {isTrue ? <IconCheck className="h-3.5 w-3.5" /> : <IconX className="h-3.5 w-3.5" />}
+                    </span>
+                    <span className="flex-1">{opt.text}</span>
+                  </div>
+                );
+              })}
             </div>
 
-            {/* 1. 一句话秒懂 */}
-            <div className="rounded-2xl border border-amber-200/80 bg-amber-50/75 p-3.5 dark:border-amber-500/30 dark:bg-amber-500/10">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
-                <Lightbulb className="h-4 w-4 shrink-0" />
-                <span>一句话秒懂（直觉助记）</span>
+            {/* 1. Brain-Sticky Mnemonic Pill (一眼入脑顺口溜) */}
+            <div className="rounded-2xl bg-amber-500/10 px-4 py-3 ring-1 ring-amber-500/25 dark:bg-amber-400/10">
+              <div className="flex items-center gap-1.5 text-[11px] font-bold tracking-wide text-amber-700 dark:text-amber-300">
+                <IconBolt className="h-3.5 w-3.5" />
+                <span>秒记口诀</span>
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-amber-950/90 dark:text-amber-100/90">
-                {currentCard.intuition}
+              <p className="mt-1 text-sm leading-relaxed font-extrabold text-slate-900 dark:text-white">
+                {currentCard.mnemonic}
               </p>
             </div>
 
-            {/* 2. 教材核心采分点 */}
-            <div className="rounded-2xl border border-slate-200/90 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/45">
-              <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
-                <span className="flex items-center gap-1.5">
-                  <BookOpen className="h-4 w-4 shrink-0 text-indigo-500" />
-                  <span>教材标准考点 & 采分结论</span>
-                </span>
-                <span className="text-[11px] font-normal text-slate-400">{currentCard.textbookRef}</span>
-              </div>
-              <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                {currentCard.keyPoints.map((pt, idx) => (
-                  <li key={idx} className="flex gap-2">
-                    <span className="font-bold text-indigo-500">•</span>
-                    <span>{pt}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-
-            {/* 3. 期末必考坑点 */}
-            <div className="rounded-2xl border border-rose-200/80 bg-rose-50/70 p-3.5 dark:border-rose-500/30 dark:bg-rose-500/10">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-rose-700 dark:text-rose-300">
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span>期末必考坑点 / 算分警示</span>
-              </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-rose-950/90 dark:text-rose-100/90">
-                {currentCard.examTrap}
+            {/* 2. Easy Conversational Intuition (轻松大白话) */}
+            <div className="px-0.5">
+              <p className="text-[14px] leading-[1.72] text-slate-700 dark:text-slate-200">
+                <RichText text={currentCard.intuition} />
               </p>
             </div>
 
-            {/* Bottom Thumb-Zone Action Buttons */}
-            <div className="flex items-center gap-2.5 pt-1">
+            {/* 3. One-liner Exam Trap (考场避坑) */}
+            <div className="border-l-2 border-rose-500 pl-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              <span className="font-bold text-rose-600 dark:text-rose-400">考场防坑：</span>
+              <RichText text={currentCard.examTrap} />
+            </div>
+
+            {/* 4. Progressive Disclosure: Expandable Textbook Grading Bullets (少即是多！) */}
+            <div>
               <button
                 type="button"
-                onClick={handleChopCurrent}
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-3.5 text-xs font-extrabold text-rose-600 transition active:scale-95 hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300"
+                onClick={() => setShowMorePoints((s) => !s)}
+                className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400"
               >
-                <Swords className="h-4 w-4" />
-                <span>彻底会了·斩</span>
+                {showMorePoints
+                  ? '收起教材采分细节'
+                  : `查看 ${currentCard.keyPoints.length} 条卷面标准采分点`}
               </button>
 
-              <button
-                type="button"
-                onClick={handleNextCard}
-                className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-indigo-600 px-5 py-3.5 text-sm font-bold text-white shadow-sm transition active:scale-[0.99] hover:bg-indigo-500"
-              >
-                <span>{isCurrentAnswerCorrect ? '下一题' : '记住了，继续闯关'}</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              {showMorePoints && (
+                <ul className="mt-2 space-y-1.5 rounded-2xl bg-slate-50 p-3.5 text-xs leading-relaxed text-slate-600 dark:bg-white/[0.04] dark:text-slate-300">
+                  {currentCard.keyPoints.map((pt, i) => (
+                    <li key={i} className="flex gap-2">
+                      <span className="text-indigo-500">•</span>
+                      <span>
+                        <RichText text={pt} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           </div>
         )}
       </div>
 
-      {/* Floating Undo Chop Toast */}
+      {/* Pinned Thumb-Zone Action Bar on Reveal (Zero scrolling needed to tap Next!) */}
+      {isRevealed && (
+        <div className="fixed right-0 bottom-[58px] left-0 z-20 border-t border-slate-200/70 bg-white/92 px-4 py-2.5 backdrop-blur-md md:bottom-0 dark:border-white/[0.07] dark:bg-[#090D16]/92">
+          <div className="mx-auto flex max-w-xl items-center gap-2.5">
+            <button
+              type="button"
+              onClick={handleChopCurrent}
+              className="inline-flex items-center justify-center gap-1.5 rounded-2xl bg-rose-500/10 px-4 py-3 text-xs font-bold text-rose-600 transition active:scale-95 hover:bg-rose-500/15 dark:bg-rose-500/15 dark:text-rose-300"
+            >
+              <IconSlash className="h-4 w-4" />
+              <span>太熟·斩</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleNextCard}
+              className="inline-flex flex-1 items-center justify-center gap-2 rounded-2xl bg-indigo-600 py-3 text-sm font-bold text-white shadow-xs transition active:scale-[0.985] hover:bg-indigo-500"
+            >
+              <span>{isCurrentAnswerCorrect ? '下一题' : '记住了，继续'}</span>
+              <IconArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Undo Chop Toast */}
       {undoToast && (
-        <div className="fixed right-4 bottom-20 left-4 z-40 mx-auto flex max-w-md items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-3 text-xs text-white shadow-xl md:bottom-6 dark:bg-slate-800 dark:ring-1 dark:ring-slate-700">
-          <span className="truncate">
-            ⚔️ 已斩掉「<strong>{undoToast.card.term}</strong>」
-          </span>
+        <div className="fixed right-4 bottom-32 left-4 z-40 mx-auto flex max-w-sm items-center justify-between gap-3 rounded-2xl bg-slate-900 px-4 py-2.5 text-xs text-white shadow-xl md:bottom-18 dark:bg-slate-800">
+          <span className="truncate">已斩「{undoToast.card.term}」</span>
           <button
             type="button"
             onClick={handleUndoChop}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-bold text-amber-300 hover:bg-white/25"
+            className="inline-flex shrink-0 items-center gap-1 font-bold text-amber-300"
           >
-            <RotateCcw className="h-3.5 w-3.5" />
+            <IconUndo className="h-3.5 w-3.5" />
             <span>撤销</span>
           </button>
         </div>

@@ -25,6 +25,17 @@ export const ALL_CARDS: StudyCard[] = [
   ...OS_CH5_CARDS,
 ];
 
+// O(1) precomputed indices
+export const CHAPTER_MAP = new Map<string, ChapterMeta>(CHAPTERS.map((c) => [c.id, c]));
+export const CARDS_BY_CHAPTER = new Map<string, StudyCard[]>();
+
+for (const ch of CHAPTERS) {
+  CARDS_BY_CHAPTER.set(ch.id, []);
+}
+for (const card of ALL_CARDS) {
+  CARDS_BY_CHAPTER.get(card.chapterId)?.push(card);
+}
+
 export { CHAPTERS, EXAM_CHEATSHEET };
 
 export const SUBJECT_META: Record<
@@ -35,29 +46,30 @@ export const SUBJECT_META: Record<
     shortName: string;
     textbook: string;
     accentBg: string;
-    badgeClass: string;
+    dotColor: string;
+    pillClass: string;
   }
 > = {
   network: {
     id: 'network',
     name: '计算机网络',
     shortName: '计网',
-    textbook: '谢希仁《计算机网络（第 8 版）》',
-    accentBg: 'from-indigo-600 to-sky-500',
-    badgeClass:
-      'bg-indigo-50 text-indigo-700 ring-indigo-600/20 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-400/30',
+    textbook: '谢希仁 第8版',
+    accentBg: 'from-indigo-500 to-sky-500',
+    dotColor: 'bg-indigo-500',
+    pillClass: 'bg-indigo-500/10 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300',
   },
   os: {
     id: 'os',
     name: '操作系统',
-    shortName: '操作系统',
-    textbook: '汤小丹《计算机操作系统（第 4 版）》',
-    accentBg: 'from-emerald-600 to-teal-500',
-    badgeClass:
-      'bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-500/15 dark:text-emerald-300 dark:ring-emerald-400/30',
+    shortName: 'OS',
+    textbook: '汤小丹 第4版',
+    accentBg: 'from-emerald-500 to-teal-500',
+    dotColor: 'bg-emerald-500',
+    pillClass: 'bg-emerald-500/10 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300',
   },
 };
 
 export function getChapterById(chapterId: string): ChapterMeta | undefined {
-  return CHAPTERS.find((c) => c.id === chapterId);
+  return CHAPTER_MAP.get(chapterId);
 }

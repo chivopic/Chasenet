@@ -1,9 +1,9 @@
 {
   "name": "chasenet",
   "private": true,
-  "version": "1.0.0",
+  "version": "2.0.0",
   "type": "module",
-  "description": "百词斩式《计算机网络》与《操作系统》期末备考图解闯关学习网站",
+  "description": "极简高颜值《计算机网络》与《操作系统》期末备考百词斩式微图解学习站",
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
@@ -11,7 +11,6 @@
     "verify": "tsc --noEmit && node --experimental-strip-types scripts/verify-data.ts"
   },
   "dependencies": {
-    "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0"
   },

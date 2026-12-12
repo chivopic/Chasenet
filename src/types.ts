@@ -81,12 +81,17 @@ export interface StudyCard {
   textbookRef: string;
   examFreq: ExamFrequency;
   category: QuestionCategory;
+  /** 7~20字超好记顺口溜/记忆锚点 */
+  mnemonic: string;
   visual: ConceptVisual;
   question: string;
   options: [string, string, string, string];
   correctIndex: 0 | 1 | 2 | 3;
+  /** 轻松幽默的生活化类比，两三句话秒懂本质 */
   intuition: string;
+  /** 精炼短句采分点（每条一眼扫完） */
   keyPoints: string[];
+  /** 一针见血的考场最高频掉坑提醒 */
   examTrap: string;
 }
 
@@ -107,6 +112,7 @@ export interface CheatSheetItem {
   chapterTitle: string;
   title: string;
   tag: string;
+  mnemonic: string;
   formulaOrRule: string;
   explanation: string;
   examExample: string;
@@ -138,6 +144,7 @@ export interface UserProgressData {
   version: 1;
   dailyGoal: number;
   preferredSubject: 'all' | SubjectId;
+  soundEnabled?: boolean;
   examDate?: string;
   streakDays: number;
   lastStudyDate?: string;
