@@ -1,0 +1,18 @@
+{
+  "name": "Chasenet · 计网与操作系统期末斩",
+  "short_name": "Chasenet",
+  "description": "百词斩式《计算机网络》与《操作系统》期末备考图解闯关网站",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0f172a",
+  "theme_color": "#4f46e5",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
